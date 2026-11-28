@@ -260,10 +260,13 @@ def Init():
     objetos.append(OBJ("models/llantas_traseras.obj", swapyz=True))
     objetos[3].generate()
 
+
     for i in range(ncarros):
         carros.append(Carro(DimBoard, 1.0, 10.0))
+        carros[-1].Position[0] = CENTER_X
+        carros[-1].Position[2] = CENTER_Z + 380.0
+        carros[-1].Body_Ry = 90.0
         carros[-1].getComponents(objetos)
-
     # textura_piso = cargar_textura('piso.png')
 
 
@@ -295,10 +298,10 @@ def ajustar_zoom(delta):
 
 def update():
     for sem in semaforos:
-            sem.update()
+        sem.update()
 
     for car in carros:
-        car.update(edificios, fuente)
+        car.update(edificios, fuente, semaforos)
 
 def display():
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)

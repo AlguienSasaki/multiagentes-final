@@ -49,11 +49,12 @@ class Carro:
         # para usarla como la requiere OpenGL
         # self.M_Carroceria = np.identity(4, dtype=np.float32)
         # Para optimizar, se declaran las matrices identidad traspuestas
-        self.M_Carroceria = np.identity(4, dtype=np.float32).T
+        self.M_Base = np.identity(4, dtype=np.float32)
+        self.M_Carroceria = np.identity(4, dtype=np.float32)
         # Matriz para las llantas traseras
-        self.M_Llantas_traseras = np.identity(4, dtype=np.float32).T
+        self.M_Llantas_traseras = np.identity(4, dtype=np.float32)
         # Matriz para la llanta frontal izquierda
-        self.M_Llanta_F = np.identity(4, dtype=np.float32).T
+        self.M_Llanta_F = np.identity(4, dtype=np.float32)
         # Matriz para la llanta frontal derecha
         #self.M_Llanta_FR = np.identity(4, dtype=np.float32).T
 
@@ -91,31 +92,31 @@ class Carro:
         self.Avanza = True
 #        
     def setRota(self, dir):
-         # Limite de giro para que las llantas no atraviesen la carroceria
-         max_giro = 35.0
-         paso_giro = 2.0
-         if dir == 'L':
-           self.Ll_F_Ry = min(self.Ll_F_Ry + paso_giro, max_giro)
-         elif dir == 'R':
-           self.Ll_F_Ry = max(self.Ll_F_Ry - paso_giro, -max_giro)
+        max_giro = 35.0
+        paso_giro = 2.0
+        if dir == "L":
+            self.Ll_F_Ry = min(self.Ll_F_Ry + paso_giro, max_giro)
+        elif dir == "R":
+            self.Ll_F_Ry = max(self.Ll_F_Ry - paso_giro, -max_giro)
 
-    def hay_colision(self, next_x, next_z, edificios, fuente):
-            radio_carro = 3.5 * self.Scale
-            # Colisión rectangular contra edificios
-            if any(ed.colisiona_con(next_x, next_z, radio_carro) for ed in edificios):
+    def hay_colision(self, next_x, next_z, edificios, fuente, semaforos):
+        radio_carro = 3.5 * self.Scale
+
+        if any(ed.colisiona_con(next_x, next_z, radio_carro) for ed in edificios):
+            return True
+
+        if any(sem.colisiona_con(next_x, next_z, radio_carro) for sem in semaforos):
+            return True
+
+        for f in fuente:
+            dx = next_x - f.Position[0]
+            dz = next_z - f.Position[2]
+            if (dx * dx + dz * dz) ** 0.5 < (f.half_x + radio_carro):
                 return True
 
-            # Colisión circular contra las fuentes
-            for f in fuente:
-                dx = next_x - f.Position[0]
-                dz = next_z - f.Position[2]
-                distancia = (dx**2 + dz**2)**0.5
-                if distancia < (f.half_x + radio_carro):
-                    return True
+        return False
 
-            return False
-
-    def update(self, edificios=[], fuente=[]):
+    def update(self, edificios=[], fuente=[], semaforos=[]):
         if self.Avanza:
             if abs(self.Ll_F_Ry) > 0.1:
                 vel_angular = (self.vel / self.L) * math.tan(
@@ -130,61 +131,98 @@ class Carro:
             next_x = self.Position[0] + self.Direction[0] * self.vel
             next_z = self.Position[2] + self.Direction[2] * self.vel
 
-            if not self.hay_colision(next_x, next_z, edificios, fuente):
+            if not self.hay_colision(next_x, next_z, edificios, fuente, semaforos):
                 self.Position[0] = next_x
                 self.Position[2] = next_z
                 self.LlantaT_angZ += math.degrees(self.LlantaT_angZ_delta)
 
             self.Avanza = False
 
-    # T_llanta: vector para ubicar la llanta en su posicion
-    # id_llanta: para identificar si es llanta izquierda(1) o derecha(2)
+    def _actualizar_matriz_llanta_delantera(self, T_llanta):
+            """Colapsa T(tx, ty, tz) * Ry(theta) * Rz(phi) * S(s, s, s) en una sola matriz."""
+            theta = math.radians(self.Ll_F_Ry)
+            phi = math.radians(self.LlantaT_angZ)
+            s = self.Scale
+            tx, ty, tz = T_llanta[0], T_llanta[1], T_llanta[2]
+    
+            ct, st = math.cos(theta), math.sin(theta)
+            cp, sp = math.cos(phi), math.sin(phi)
+    
+            M = self.M_Llanta_F
+            M[0, 0] = s * ct * cp
+            M[0, 1] = -s * ct * sp
+            M[0, 2] = s * st
+            M[0, 3] = tx
+    
+            M[1, 0] = s * sp
+            M[1, 1] = s * cp
+            M[1, 2] = 0.0
+            M[1, 3] = ty
+    
+            M[2, 0] = -s * st * cp
+            M[2, 1] = s * st * sp
+            M[2, 2] = s * ct
+            M[2, 3] = tz
+    
+            M[3, 0] = 0.0
+            M[3, 1] = 0.0
+            M[3, 2] = 0.0
+            M[3, 3] = 1.0
+            return M
+    
     def llantaFrontal(self, T_llanta, id_llanta):
-        glPushMatrix()  # Se abre rama para esta llanta frontal
-      # 1. Mover al punto de anclaje delantero (izquierdo o derecho)
-        glTranslatef(T_llanta[0], T_llanta[1], T_llanta[2])
-        # 2. Girar sobre Y para la direccion (volante)
-        glRotatef(self.Ll_F_Ry, 0.0, 1.0, 0.0)
-        # 3. Girar sobre Z para simular q
-        glRotatef(self.LlantaT_angZ, 0.0, 0.0, 1.0)
-        # 4. Escalar y dibujar
-        glScalef(self.Scale, self.Scale, self.Scale)
-        self.component[id_llanta].render()
-        glPopMatrix()  # Se
+            glPushMatrix()
+            M = self._actualizar_matriz_llanta_delantera(T_llanta)
+            glMultMatrixf(M.T)
+            self.component[id_llanta].render()
+            glPopMatrix()
     
     def draw(self):
         if not self.component:
             return
-
-        glPushMatrix() #e0
-        # Se define la maquina de estados
-        # Se actualizan los componentes de la matriz optimizada
-        glTranslatef(self.Position[0], self.Position[1], self.Position[2])
-        glRotatef(self.Body_Ry, 0.0, 1.0, 0.0)
-
-        # --- RAMA 1: CARROCERIA ---
+    
+        s = self.Scale
+        rad_b = math.radians(self.Body_Ry)
+        cb, sb = math.cos(rad_b), math.sin(rad_b)
+    
+        glPushMatrix()  # e0: Matriz base colapsada T(Position) * Ry(Body_Ry)
+        self.M_Base[0, 0] = cb
+        self.M_Base[0, 2] = sb
+        self.M_Base[0, 3] = self.Position[0]
+        self.M_Base[1, 3] = self.Position[1]
+        self.M_Base[2, 0] = -sb
+        self.M_Base[2, 2] = cb
+        self.M_Base[2, 3] = self.Position[2]
+        glMultMatrixf(self.M_Base.T)
+    
+        # --- RAMA 1: CARROCERIA (Matriz de escalado S(s, s, s)) ---
         glPushMatrix()
-        glScalef(self.Scale, self.Scale, self.Scale)
+        self.M_Carroceria[0, 0] = s
+        self.M_Carroceria[1, 1] = s
+        self.M_Carroceria[2, 2] = s
+        glMultMatrixf(self.M_Carroceria.T)
         self.component[0].render()
         glPopMatrix()
-
-        # --- RAMA 2: LLANTAS TRASERAS ---
+    
+        # --- RAMA 2: LLANTAS TRASERAS (Matriz colapsada T * Rz(phi) * S) ---
+        phi = math.radians(self.LlantaT_angZ)
+        cp, sp = math.cos(phi), math.sin(phi)
+    
         glPushMatrix()
-        glTranslatef(
-            self.LlantaT_pos[0], self.LlantaT_pos[1], self.LlantaT_pos[2]
-        )
-        glRotatef(self.LlantaT_angZ, 0.0, 0.0, 1.0)
-        glScalef(self.Scale, self.Scale, self.Scale)
+        self.M_Llantas_traseras[0, 0] = s * cp
+        self.M_Llantas_traseras[0, 1] = -s * sp
+        self.M_Llantas_traseras[0, 3] = self.LlantaT_pos[0]
+        self.M_Llantas_traseras[1, 0] = s * sp
+        self.M_Llantas_traseras[1, 1] = s * cp
+        self.M_Llantas_traseras[1, 3] = self.LlantaT_pos[1]
+        self.M_Llantas_traseras[2, 2] = s
+        self.M_Llantas_traseras[2, 3] = self.LlantaT_pos[2]
+        glMultMatrixf(self.M_Llantas_traseras.T)
         self.component[3].render()
         glPopMatrix()
-
-        # --- RAMAS 3 y 4: LLANTAS DELANTERAS ---
-        # En main.py el indice 1 es llanta_FL y el 2 es llanta_FR
+    
+        # --- RAMAS 3 y 4: LLANTAS DELANTERAS (T * Ry(theta) * Rz(phi) * S) ---
         self.llantaFrontal(self.LlantaFL_pos, 1)
         self.llantaFrontal(self.LlantaFR_pos, 2)
-
-        glPopMatrix()  # e0: Fin del carro
-        
-        
-
-                
+    
+        glPopMatrix()  # Fin de e0

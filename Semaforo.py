@@ -1,5 +1,6 @@
 import math
 import time
+import numpy as np
 from OpenGL.GL import *
 
 
@@ -75,6 +76,17 @@ class Semaforo:
         # Compilamos la geometria de la barra sin fijar glColor dentro del Display List
         # para poder cambiar el color dinamicamente segun el estado.
         self._barra_gl_list = self._obtener_o_compilar_barra(modelo_barra)
+        # Parte de la matriz colapsada
+        rad = math.radians(self.rot_y)
+        cr, sr = math.cos(rad), math.sin(rad)
+        sx, sy, sz = self.scale
+        M = np.array([
+            [sx * cr,  0.0, sz * sr,  self.Position[0]],
+            [0.0,      sy,  0.0,      self.Position[1]],
+            [-sx * sr, 0.0, sz * cr,  self.Position[2]],
+            [0.0,      0.0, 0.0,      1.0],
+        ], dtype=np.float32)
+        self.M_gl = np.ascontiguousarray(M.T)
 
     @staticmethod
     def _obtener_o_compilar_barra(modelo_barra):
@@ -208,9 +220,7 @@ class Semaforo:
 
     def draw(self):
         glPushMatrix()
-        glTranslatef(self.Position[0], self.Position[1], self.Position[2])
-        glRotatef(self.rot_y, 0.0, 1.0, 0.0)
-        glScalef(self.scale[0], self.scale[1], self.scale[2])
+        glMultMatrixf(self.M_gl)
 
         # Limpiar cualquier textura activa antes de dibujar materiales de color solido
         glBindTexture(GL_TEXTURE_2D, 0)
