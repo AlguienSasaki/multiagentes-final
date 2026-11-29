@@ -12,9 +12,10 @@ class OBJ:
         ix, iy = surf.get_rect().size
         texid = glGenTextures(1)
         glBindTexture(GL_TEXTURE_2D, texid)
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, ix, iy, 0, GL_RGBA, GL_UNSIGNED_BYTE, image)
+        glGenerateMipmap(GL_TEXTURE_2D)
         return texid
 
     @classmethod
@@ -85,25 +86,37 @@ class OBJ:
                         norms.append(int(w[2]))
                     else:
                         norms.append(0)
+                if swapyz:
+                    face.reverse()
+                    norms.reverse()
+                    texcoords.reverse()
+
                 self.faces.append((face, norms, texcoords, material))
         if self.generate_on_init:
             self.generate()
 
+
     def generate(self):
         self.gl_list = glGenLists(1)
         glNewList(self.gl_list, GL_COMPILE)
-        glEnable(GL_TEXTURE_2D)
         glFrontFace(GL_CCW)
-        for face in self.faces:
-            vertices, normals, texture_coords, material = face
+        ultimo_material = None
+        textura_activa = False
 
-            mtl = self.mtl[material]
-            if 'texture_Kd' in mtl:
-                # use diffuse texmap
-                glBindTexture(GL_TEXTURE_2D, mtl['texture_Kd'])
-            else:
-                # just use diffuse colour
-                glColor(*mtl['Kd'])
+        for vertices, normals, texture_coords, material in self.faces:
+            if material != ultimo_material:
+                mtl = self.mtl[material]
+                if 'texture_Kd' in mtl:
+                    if not textura_activa:
+                        glEnable(GL_TEXTURE_2D)
+                        textura_activa = True
+                    glBindTexture(GL_TEXTURE_2D, mtl['texture_Kd'])
+                else:
+                    if textura_activa:
+                        glDisable(GL_TEXTURE_2D)
+                        textura_activa = False
+                    glColor(*mtl['Kd'])
+                ultimo_material = material
 
             glBegin(GL_POLYGON)
             for i in range(len(vertices)):
@@ -113,7 +126,9 @@ class OBJ:
                     glTexCoord2fv(self.texcoords[texture_coords[i] - 1])
                 glVertex3fv(self.vertices[vertices[i] - 1])
             glEnd()
-        glDisable(GL_TEXTURE_2D)
+
+        if textura_activa:
+            glDisable(GL_TEXTURE_2D)
         glEndList()
 
     def render(self):
