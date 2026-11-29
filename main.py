@@ -57,13 +57,15 @@ carros = []
 edificios = []
 fuente = []
 semaforos = []
-ncarros = 1
+ncarros = 2
 modelo_edificio = None
 
 # Variables para el control del observador
 theta = 0.0
 radius = 250
 textura_piso = None
+textura_cielo = None
+quadric_cielo = None
 
 # Para aspect ratio de la imagen del piso
 ANCHO_X = DimBoard
@@ -150,9 +152,30 @@ def dibujar_piso():
     glBindTexture(GL_TEXTURE_2D, 0)
     glDisable(GL_TEXTURE_2D)
 
+def dibujar_cielo():
+    glPushMatrix()
+    glPushAttrib(GL_ENABLE_BIT | GL_DEPTH_BUFFER_BIT)
+
+    glDisable(GL_LIGHTING)
+    glDepthMask(GL_FALSE)
+    glEnable(GL_TEXTURE_2D)
+    glBindTexture(GL_TEXTURE_2D, textura_cielo)
+    glColor3f(1.0, 1.0, 1.0)
+
+    # Centrar la esfera en la camara para que el horizonte nunca se acerque
+    glTranslatef(EYE_X, EYE_Y, EYE_Z)
+    # Rotar -90 en X para que los polos de la esfera queden arriba/abajo (eje Y) y no en Z
+    glRotatef(-90.0, 1.0, 0.0, 0.0)
+
+    gluSphere(quadric_cielo, 4500.0, 32, 24)
+
+    glBindTexture(GL_TEXTURE_2D, 0)
+    glDepthMask(GL_TRUE)
+    glPopAttrib()
+    glPopMatrix()
 
 def Init():
-    global textura_piso, ANCHO_X, LARGO_Z, CENTER_X, CENTER_Z, modelo_edificio, edificios, modelo_fuente, fuente
+    global textura_piso, textura_cielo, quadric_cielo, ANCHO_X, LARGO_Z, CENTER_X, CENTER_Z, modelo_edificio, edificios, modelo_fuente, fuente
 
     # 1. PRIMERO crear la ventana y el contexto OpenGL
     screen = pygame.display.set_mode((screen_width, screen_height), DOUBLEBUF | OPENGL)
@@ -167,6 +190,12 @@ def Init():
 
     # 2. SEGUNDO cargar la textura y calcular las dimensiones reales del mapa
     textura_piso, img_ancho, img_alto = cargar_textura("piso.png")
+    
+    # Carcar texturas del piso 
+    textura_cielo, _, _ = cargar_textura("cielo.png")
+    quadric_cielo = gluNewQuadric()
+    gluQuadricTexture(quadric_cielo, GL_TRUE)
+    gluQuadricNormals(quadric_cielo, GLU_SMOOTH)
 
     aspect_ratio = img_ancho / float(img_alto)
     LARGO_Z = DimBoard
@@ -205,28 +234,47 @@ def Init():
     modelo_poste.generate()
     modelo_barra = OBJ("models/semaforo_barra.obj", swapyz=False)
 
-    # Configuracion para los 4 accesos alrededor de la glorieta central
-    # (x, y, z, rotacion_y, estado_inicial)
+    # Coordenadas de referencia de las calles perimetrales
+    margen_x = 110.0   # Centro de las calles verticales izquierda y derecha
+    margen_z = 115.0   # Centro de las calles horizontales superior e inferior
+    offset_cruce = 105.0  # Separacion desde el centro de la interseccion hacia cada paso peatonal
+
+    escala_avenida = (16.0, 16.0, 16.0)
+    escala_carril = (11.5, 16.0, 16.0)
+
     config_semaforos = [
-        (ANCHO_X * 0.5, -10.0, LARGO_Z * 0.5 + 260.0, 0.0, "VERDE"),    # Acceso Sur
-        (ANCHO_X * 0.5, -10.0, LARGO_Z * 0.5 - 260.0, 0.0, "VERDE"),    # Acceso Norte
-        (ANCHO_X * 0.5 + 260.0, -10.0, LARGO_Z * 0.5, 90.0, "ROJO"),    # Acceso Este
-        (ANCHO_X * 0.5 - 260.0, -10.0, LARGO_Z * 0.5, 90.0, "ROJO"),    # Acceso Oeste
-        (ANCHO_X * 0.15 - 260.0, -10.0, LARGO_Z *0.5 , 90.0, "ROJO"),    
-        (ANCHO_X * 1.01 - 260.0, -10.0, LARGO_Z *0.5 , 90.0, "ROJO"),    
-        (ANCHO_X * 0.5, -10.0, LARGO_Z * 0.75 + 260.0, 0.0, "VERDE"),    # Acceso Sur
-        (ANCHO_X * 0.5, -10.0, LARGO_Z * -0.03 + 260.0, 0.0, "VERDE"),    # Acceso Sur
-        (ANCHO_X  - 130.0, -10.0, LARGO_Z *0.5 - 110, 00.0, "ROJO"),    
+        # --- 1. ROTONDA CENTRAL (4 accesos) ---
+        (CENTER_X, -10.0, CENTER_Z + 260.0, 0.0,  "VERDE", escala_avenida),  # Sur
+        (CENTER_X, -10.0, CENTER_Z - 260.0, 0.0,  "VERDE", escala_avenida),  # Norte
+        (CENTER_X + 260.0, -10.0, CENTER_Z, 90.0, "ROJO",  escala_avenida),  # Este
+        (CENTER_X - 260.0, -10.0, CENTER_Z, 90.0, "ROJO",  escala_avenida),  # Oeste
+
+        # --- 2. INTERSECCION T SUR (Abajo) ---
+        (CENTER_X, -10.0, LARGO_Z - margen_z - offset_cruce, 0.0,  "VERDE", escala_avenida),  # Sobre avenida
+        (CENTER_X + offset_cruce, -10.0, LARGO_Z - margen_z, 90.0, "ROJO",  escala_carril),   # Sobre borde Sur
+
+        # --- 3. INTERSECCION T NORTE (Arriba) ---
+        (CENTER_X, -10.0, margen_z + offset_cruce, 0.0,  "VERDE", escala_avenida),  # Sobre avenida
+        (CENTER_X - offset_cruce, -10.0, margen_z, 90.0, "ROJO",  escala_carril),   # Sobre borde Norte
+
+        # --- 4. INTERSECCION T OESTE (Izquierda) ---
+        (margen_x + offset_cruce, -10.0, CENTER_Z, 90.0, "ROJO",  escala_avenida),  # Sobre avenida
+        (margen_x + 15, -10.0, CENTER_Z + offset_cruce, 0.0,  "VERDE", escala_carril),   # Sobre borde Oeste
+
+        # --- 5. INTERSECCION T ESTE (Derecha) ---
+        (ANCHO_X - margen_x - offset_cruce + 15, -10.0, CENTER_Z, 90.0, "ROJO",  escala_avenida),  # Sobre avenida
+        (ANCHO_X - margen_x - 17, -10.0, CENTER_Z - offset_cruce + 15, 0.0,  "VERDE", escala_carril),   # Sobre borde Este
     ]
 
+
     semaforos.clear()
-    for sx, sy, sz, rot, est in config_semaforos:
+    for sx, sy, sz, rot, est, esc in config_semaforos:
         semaforos.append(
             Semaforo(
                 modelo_poste=modelo_poste,
                 modelo_barra=modelo_barra,
                 pos=(sx, sy, sz),
-                scale=(16.0, 16.0, 16.0),
+                scale=esc,
                 rot_y=rot,
                 estado_inicial=est,
                 duraciones={"VERDE": 5.0, "AMARILLO": 1.5, "ROJO": 6.5},
@@ -265,13 +313,23 @@ def Init():
     objetos.append(OBJ("models/llantas_traseras.obj", swapyz=True))
     objetos[3].generate()
 
+    # Configuración inicial de cada carro: (pos_x, pos_z, rotacion_y)
+    config_carros = [
+        (CENTER_X + 35.0, CENTER_Z + 380.0, 90.0),   # Avenida Sur, carril derecho
+        (CENTER_X - 35.0, CENTER_Z - 380.0, 270.0),  # Avenida Norte, carril izquierdo
+        (CENTER_X + 380.0, CENTER_Z - 35.0, 180.0),  # Avenida Este
+        (CENTER_X - 380.0, CENTER_Z + 35.0, 0.0),    # Avenida Oeste
+    ]
 
-    for i in range(ncarros):
-        carros.append(Carro(DimBoard, 1.0, 10.0))
-        carros[-1].Position[0] = CENTER_X
-        carros[-1].Position[2] = CENTER_Z + 380.0
-        carros[-1].Body_Ry = 90.0
-        carros[-1].getComponents(objetos)
+    
+    carros.clear()
+    for cx, cz, rot in config_carros:
+        nuevo_carro = Carro(DimBoard, 1.0, 10.0)
+        nuevo_carro.Position[0] = cx
+        nuevo_carro.Position[2] = cz
+        nuevo_carro.Body_Ry = rot
+        nuevo_carro.getComponents(objetos)
+        carros.append(nuevo_carro)
     # textura_piso = cargar_textura('piso.png')
 
 
@@ -310,6 +368,7 @@ def update():
 
 def display():
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+    dibujar_cielo()
     Axis()
     dibujar_piso()
 
