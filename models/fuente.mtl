@@ -1,11 +1,18 @@
 # MTL file - created by a modified js OBJExporter
 
+
 newmtl lambert2
 Tr 0.0000
 illum 1
-Pr 0.6
-Pds 1
-Pl 1
-Ka 1 1 1
-Kd 0.86 0.84 0.78
+Ka 0.45 0.45 0.45
+Kd 0.62 0.64 0.66
 Ke 0 0 0
+
+newmtl agua_azul
+Tr 0.0000
+illum 2
+Ka 0.05 0.25 0.55
+Kd 0.12 0.52 0.95
+Ks 0.50 0.50 0.50
+Ns 64.0
+Ke 0.02 0.10 0.25

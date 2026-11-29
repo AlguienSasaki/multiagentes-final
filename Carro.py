@@ -1,154 +1,238 @@
 #Autor: Ivan Olmos Pineda
-# Adaptado para el proyecto: el carro ya no se maneja con el teclado,
-# ahora copia el estado de su AgenteVehiculo (AgentPy) en cada cuadro.
 
+import pygame
+from pygame.locals import *
+
+# Cargamos las bibliotecas de OpenGL
 from OpenGL.GL import *
+from OpenGL.GLU import *
+from OpenGL.GLUT import *
+
+# Import obj loader
+from objloader import *
 
 import numpy as np
+import random
 import math
 
-from figuras import caja
-
-# Altura del piso en main.py
-ALTURA_PISO = -10.0
-
-ROJO_FRENO = (1.0, 0.05, 0.05)
-ROJO_APAGADO = (0.45, 0.04, 0.04)
-NARANJA = (1.0, 0.6, 0.0)
-
-
 class Carro:
-
-    def __init__(self, componentes, Scale, lista_carroceria):
-        # Los modelos OBJ se cargan una sola vez en main.py y se comparten.
-        # lista_carroceria es la lista de OpenGL de la carrocería ya pintada
-        # del color de este carro.
-        self.component = componentes
-        self.lista_carroceria = lista_carroceria
+    
+    def __init__(self, dim, vel, Scale):
+        self.DimBoard = dim
+        #Se inicializa una posicion en el tablero
+        #self.Position = np.array([0.0, 0.0, 0.0]) # inincializacion en el eje 0,0,0
+        self.Position = np.array([dim/2.0, 0.0, dim/2.0])
+        #Se inicializa un vector de direccion
+        self.Direction = np.array([1.0, 0.0, 0.0])
+        #Se normaliza el vector de direccion
+        m = math.sqrt(self.Direction[0]*self.Direction[0] + self.Direction[2]*self.Direction[2])
+        self.Direction[0] /= m
+        self.Direction[2] /= m
+        #Se almacena la magnitud de velocidad
+        self.vel = vel
+        #arreglo de cubos
+        self.component = []
+        #Variables de control globales del carro
+        self.Avanza = False
+        self.Rota = False
         self.Scale = Scale
-        # Se coloca el carro para que las llantas toquen el piso
-        # (centro de llanta a -0.5 y radio de 0.72 en unidades del modelo)
-        self.Position = np.array([0.0, ALTURA_PISO + 1.22 * Scale, 0.0])
         self.Body_Ry = 0.0
-        #rotacion de llantas frontales (volante)
+        #rotacion de llantas frontales
         self.Ll_F_Ry = 0.0
-        #rotacion de las llantas sobre su eje (avance)
-        self.LlantaT_angZ = 0.0
+        
+        self.cos_ang = 0.0
+        self.sin_ang = 0.0
+        self.cos_angF = 0.0
+        self.sin_angF = 0.0
+        #Matrices para optimizacion de operadores
+        # La siguiente declaracion asume que en tiempo de ejecucion se transpone la matriz
+        # para usarla como la requiere OpenGL
+        # self.M_Carroceria = np.identity(4, dtype=np.float32)
+        # Para optimizar, se declaran las matrices identidad traspuestas
+        self.M_Base = np.identity(4, dtype=np.float32)
+        self.M_Carroceria = np.identity(4, dtype=np.float32)
+        # Matriz para las llantas traseras
+        self.M_Llantas_traseras = np.identity(4, dtype=np.float32)
+        # Matriz para la llanta frontal izquierda
+        self.M_Llanta_F = np.identity(4, dtype=np.float32)
+        # Matriz para la llanta frontal derecha
+        #self.M_Llanta_FR = np.identity(4, dtype=np.float32).T
+
+        # Se define el radio base del objeto llanta (depende del tamaño del objeto grafico)
+        # (se debe modificar manualmente dependiendo de dicho tamaño)
+        self.Llanta_radio_base = 1.0
+        # Radio de la llanta considerando la escala del carro
+        self.Llanta_radio = self.Llanta_radio_base * self.Scale
         # Traslacion base del origen a la posicon del eje trasero del carro
-        self.LlantaT_pos = self.Scale * np.array([-2.3, -0.5, 0])
+        # Este vector depende de la escala del carro
+        self.LlantaT_dist = self.Scale * np.array([-2.3,-0.5,0])
+        self.LlantaT_pos = np.copy(self.LlantaT_dist)
+        # Para que las llantas tengan el efecto de girar hacia adelante
+        # se debe calcular el angulo de rotacion de las mismas a partir de la formula
+        # theta = (360 * d) / (2*pi*r), donde d es la distancia a recorrer y r el 
+        # radio de la llanta
+        # La distancia a recorrer depende de la velocidad (el vector de direccion es unitario)
+        # como se desea que el carrito avance, la rotación es en contra de las manecillas del reloj
+        # con respecto al eje Z, por lo tanto es una rotación negativa
+        self.LlantaT_angZ_delta = math.radians((-1.0 * 360.0 * self.vel) / (2.0 * np.pi * self.Llanta_radio))
+        # angulo de rotacion inicial para las llantas frontales y traseras
+        self.LlantaT_angZ = 0.0
         # variables para llantas frontales
         self.LlantaFL_pos = self.Scale * np.array([3.5, -0.5, -1.5])
         self.LlantaFR_pos = self.Scale * np.array([3.5, -0.5, 1.5])
-        # Estado que se muestra con las luces
-        self.frenando = False
-        self.direccional = None      # "izq", "der" o None
-        self.parpadeo = False
+        # Distancia entre ejes
+        self.L = abs(self.LlantaFL_pos[0] - self.LlantaT_pos[0])
+        # Intervalo de tiempo por frame
+        self.dt = 100
 
-    def sincronizar(self, agente, alpha):
-        """Copia posición, orientación, llantas y luces del agente.
-        alpha (0 a 1) interpola entre el paso lógico anterior y el actual para
-        que el movimiento se vea suave aunque los FPS no coincidan con DT."""
-        x0, z0 = agente.pos_anterior
-        x1, z1 = agente.posicion
-        self.Position[0] = x0 + (x1 - x0) * alpha
-        self.Position[2] = z0 + (z1 - z0) * alpha
-        d = math.atan2(math.sin(agente.direccion - agente.dir_anterior),
-                       math.cos(agente.direccion - agente.dir_anterior))
-        rumbo = agente.dir_anterior + d * alpha
-        # El modelo mira hacia +X y glRotatef gira hacia -Z con angulos positivos
-        self.Body_Ry = -math.degrees(rumbo)
-        self.Ll_F_Ry = agente.giro_llantas
-        self.LlantaT_angZ = agente.rotacion_llantas
+    def getComponents(self, comp):
+        self.component = comp
+        
+    def setAvanza(self):
+        self.Avanza = True
+#        
+    def setRota(self, dir):
+        max_giro = 35.0
+        paso_giro = 2.0
+        if dir == "L":
+            self.Ll_F_Ry = min(self.Ll_F_Ry + paso_giro, max_giro)
+        elif dir == "R":
+            self.Ll_F_Ry = max(self.Ll_F_Ry - paso_giro, -max_giro)
 
-        # Luces que muestran la máquina de estados
-        self.frenando = agente.estado in ("DESACELERAR", "ESPERAR")
-        self.direccional = None
-        if agente.cambio:
-            # El lado se obtiene proyectando el desplazamiento sobre el eje
-            # derecho del carro, que en el mundo es (-sin rumbo, cos rumbo)
-            ox, oz = agente.cambio["offset"]
-            lado = -ox * -math.sin(rumbo) + -oz * math.cos(rumbo)
-            self.direccional = "der" if lado > 0 else "izq"
-        elif agente.estado == "GIRAR" and abs(agente.giro_llantas) > 8.0:
-            self.direccional = "izq" if agente.giro_llantas > 0 else "der"
-        self.parpadeo = int(agente.model.tiempo * 3) % 2 == 0
+    def hay_colision(self, next_x, next_z, edificios, fuente, semaforos):
+        radio_carro = 3.5 * self.Scale
 
-    # T_llanta: vector para ubicar la llanta en su posicion
-    # id_llanta: para identificar si es llanta izquierda(1) o derecha(2)
+        if any(ed.colisiona_con(next_x, next_z, radio_carro) for ed in edificios):
+            return True
+
+        if any(sem.colisiona_con(next_x, next_z, radio_carro) for sem in semaforos):
+            return True
+
+        for f in fuente:
+            dx = next_x - f.Position[0]
+            dz = next_z - f.Position[2]
+            if (dx * dx + dz * dz) ** 0.5 < (f.half_x + radio_carro):
+                return True
+
+        return False
+
+    def update(self, edificios=[], fuente=[], semaforos=[]):
+        if self.Avanza:
+            if abs(self.Ll_F_Ry) > 0.1:
+                vel_angular = (self.vel / self.L) * math.tan(
+                    math.radians(self.Ll_F_Ry)
+                )
+                self.Body_Ry += math.degrees(vel_angular)
+
+            rad_body = math.radians(self.Body_Ry)
+            self.Direction[0] = math.cos(rad_body)
+            self.Direction[2] = -math.sin(rad_body)
+
+            next_x = self.Position[0] + self.Direction[0] * self.vel
+            next_z = self.Position[2] + self.Direction[2] * self.vel
+
+            if not self.hay_colision(next_x, next_z, edificios, fuente, semaforos):
+                self.Position[0] = next_x
+                self.Position[2] = next_z
+                self.LlantaT_angZ += math.degrees(self.LlantaT_angZ_delta)
+
+            self.Avanza = False
+    def _actualizar_matriz_base(self):
+        """Estado raiz e0: Colapsa T(Position) * Ry(Body_Ry)."""
+        rad_b = math.radians(self.Body_Ry)
+        cb, sb = math.cos(rad_b), math.sin(rad_b)
+
+        M = self.M_Base
+        M[0, 0] = cb
+        M[0, 2] = sb
+        M[0, 3] = self.Position[0]
+        M[1, 3] = self.Position[1]
+        M[2, 0] = -sb
+        M[2, 2] = cb
+        M[2, 3] = self.Position[2]
+        return M
+
+    def _actualizar_matriz_carroceria(self):
+        """Rama 1 (Chasis): Matriz de escalado S(s, s, s) respecto a e0."""
+        s = self.Scale
+        M = self.M_Carroceria
+        M[0, 0] = s
+        M[1, 1] = s
+        M[2, 2] = s
+        return M
+
+    def _actualizar_matriz_llantas_traseras(self):
+        """Rama 2 (Eje trasero): Colapsa T(LlantaT_pos) * Rz(phi) * S(s, s, s)."""
+        phi = math.radians(self.LlantaT_angZ)
+        cp, sp = math.cos(phi), math.sin(phi)
+        s = self.Scale
+
+        M = self.M_Llantas_traseras
+        M[0, 0] = s * cp
+        M[0, 1] = -s * sp
+        M[0, 3] = self.LlantaT_pos[0]
+        M[1, 0] = s * sp
+        M[1, 1] = s * cp
+        M[1, 3] = self.LlantaT_pos[1]
+        M[2, 2] = s
+        M[2, 3] = self.LlantaT_pos[2]
+        return M
+
+    def _actualizar_matriz_llanta_delantera(self, T_llanta):
+        """Ramas 3 y 4 (Llantas delanteras): Colapsa T(tx, ty, tz) * Ry(theta) * Rz(phi) * S(s, s, s)."""
+        theta = math.radians(self.Ll_F_Ry)
+        phi = math.radians(self.LlantaT_angZ)
+        s = self.Scale
+        tx, ty, tz = T_llanta[0], T_llanta[1], T_llanta[2]
+
+        ct, st = math.cos(theta), math.sin(theta)
+        cp, sp = math.cos(phi), math.sin(phi)
+
+        M = self.M_Llanta_F
+        M[0, 0] = s * ct * cp
+        M[0, 1] = -s * ct * sp
+        M[0, 2] = s * st
+        M[0, 3] = tx
+
+        M[1, 0] = s * sp
+        M[1, 1] = s * cp
+        M[1, 2] = 0.0
+        M[1, 3] = ty
+
+        M[2, 0] = -s * st * cp
+        M[2, 1] = s * st * sp
+        M[2, 2] = s * ct
+        M[2, 3] = tz
+        return M
+
     def llantaFrontal(self, T_llanta, id_llanta):
-        glPushMatrix()  # Se abre rama para esta llanta frontal
-        # 1. Mover al punto de anclaje delantero (izquierdo o derecho)
-        glTranslatef(T_llanta[0], T_llanta[1], T_llanta[2])
-        # 2. Girar sobre Y para la direccion (volante)
-        glRotatef(self.Ll_F_Ry, 0.0, 1.0, 0.0)
-        # 3. Girar sobre Z para simular el avance
-        glRotatef(self.LlantaT_angZ, 0.0, 0.0, 1.0)
-        # 4. Escalar y dibujar
-        glScalef(self.Scale, self.Scale, self.Scale)
+        glPushMatrix()
+        glMultMatrixf(self._actualizar_matriz_llanta_delantera(T_llanta).T)
         self.component[id_llanta].render()
         glPopMatrix()
 
-    def sombra(self):
-        # Rectángulo oscuro semitransparente sobre el piso
-        glDisable(GL_LIGHTING)
-        glEnable(GL_BLEND)
-        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
-        glDepthMask(GL_FALSE)
-        glColor4f(0.0, 0.0, 0.0, 0.35)
-        y = ALTURA_PISO - self.Position[1] + 0.5
-        s = self.Scale
-        glBegin(GL_QUADS)
-        glVertex3f(-4.8 * s, y, -2.1 * s)
-        glVertex3f(-4.8 * s, y, 2.1 * s)
-        glVertex3f(5.3 * s, y, 2.1 * s)
-        glVertex3f(5.3 * s, y, -2.1 * s)
-        glEnd()
-        glDepthMask(GL_TRUE)
-        glDisable(GL_BLEND)
-        glEnable(GL_LIGHTING)
-
-    def luces(self):
-        # Coordenadas en unidades del modelo (antes de escalar).
-        # En el carro, z negativo es el lado izquierdo.
-        glDisable(GL_LIGHTING)
-        for lado, signo in (("izq", -1), ("der", 1)):
-            # Faros delanteros
-            glColor3f(1.0, 0.96, 0.75)
-            caja(4.93, -0.16, signo * 1.25, 5.03, 0.12, signo * 1.70)
-            # Calaveras: se encienden al frenar o esperar
-            glColor3f(*(ROJO_FRENO if self.frenando else ROJO_APAGADO))
-            caja(-4.70, -0.35, signo * 0.85, -4.62, -0.02, signo * 1.45)
-            # Direccionales: parpadean del lado del giro o cambio de carril
-            if self.direccional == lado and self.parpadeo:
-                glColor3f(*NARANJA)
-                caja(-4.71, -0.35, signo * 1.48, -4.60, -0.02, signo * 1.80)
-                caja(4.80, -0.40, signo * 1.55, 5.00, -0.20, signo * 1.85)
-        glEnable(GL_LIGHTING)
-
     def draw(self):
-        glPushMatrix() #e0
-        glTranslatef(self.Position[0], self.Position[1], self.Position[2])
-        glRotatef(self.Body_Ry, 0.0, 1.0, 0.0)
-        self.sombra()
+        if not self.component:
+            return
 
-        # --- RAMA 1: CARROCERIA Y LUCES ---
+        # e0: Transformacion global del vehiculo (posicion y orientacion)
         glPushMatrix()
-        glScalef(self.Scale, self.Scale, self.Scale)
-        glCallList(self.lista_carroceria)
-        self.luces()
+        glMultMatrixf(self._actualizar_matriz_base().T)
+
+        # Rama 1: Carroceria / chasis
+        glPushMatrix()
+        glMultMatrixf(self._actualizar_matriz_carroceria().T)
+        self.component[0].render()
         glPopMatrix()
 
-        # --- RAMA 2: LLANTAS TRASERAS ---
+        # Rama 2: Llantas traseras
         glPushMatrix()
-        glTranslatef(self.LlantaT_pos[0], self.LlantaT_pos[1], self.LlantaT_pos[2])
-        glRotatef(self.LlantaT_angZ, 0.0, 0.0, 1.0)
-        glScalef(self.Scale, self.Scale, self.Scale)
+        glMultMatrixf(self._actualizar_matriz_llantas_traseras().T)
         self.component[3].render()
         glPopMatrix()
 
-        # --- RAMAS 3 y 4: LLANTAS DELANTERAS ---
-        # En main.py el indice 1 es llanta_FL y el 2 es llanta_FR
+        # Ramas 3 y 4: Llantas delanteras (izquierda y derecha)
         self.llantaFrontal(self.LlantaFL_pos, 1)
         self.llantaFrontal(self.LlantaFR_pos, 2)
 
-        glPopMatrix()  # e0: Fin del carro
+        glPopMatrix()

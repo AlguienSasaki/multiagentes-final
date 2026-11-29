@@ -1,53 +1,47 @@
-"""Figuras básicas de OpenGL que comparten edificios, decoración y semáforos."""
-
 from OpenGL.GL import *
 from OpenGL.GLU import *
 
-_quadric = None
+from figuras import quadric, cilindro
+
+# Espejos de agua del modelo: (altura sobre la base, radio) en unidades del mundo
+NIVELES_AGUA = [(26.0, 66.0), (72.0, 24.0), (98.0, 31.0)]
 
 
-def quadric():
-    # Un solo objeto GLU para dibujar todos los cilindros y esferas
-    global _quadric
-    if _quadric is None:
-        _quadric = gluNewQuadric()
-    return _quadric
+class Fuente:
+    def __init__(self, obj_model, pos, scale=(1.0, 1.0, 1.0)):
+        self.model = obj_model
+        self.Position = [float(pos[0]), float(pos[1]), float(pos[2])]
+        self.scale = scale
 
+    def draw(self, tiempo=0.0):
+        glPushMatrix()
+        glTranslatef(self.Position[0], self.Position[1], self.Position[2])
 
-def caja(x0, y0, z0, x1, y1, z1):
-    """Caja alineada con los ejes, de la esquina (x0, y0, z0) a (x1, y1, z1)."""
-    caras = [
-        ((0, 1, 0), [(x0, y1, z0), (x0, y1, z1), (x1, y1, z1), (x1, y1, z0)]),
-        ((0, -1, 0), [(x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1)]),
-        ((1, 0, 0), [(x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1)]),
-        ((-1, 0, 0), [(x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0)]),
-        ((0, 0, 1), [(x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1)]),
-        ((0, 0, -1), [(x0, y0, z0), (x0, y1, z0), (x1, y1, z0), (x1, y0, z0)]),
-    ]
-    glBegin(GL_QUADS)
-    for normal, vertices in caras:
-        glNormal3f(*normal)
-        for v in vertices:
-            glVertex3f(*v)
-    glEnd()
+        # Pasto de la isleta de la glorieta y modelo original de la fuente
+        glColor3f(0.40, 0.62, 0.30)
+        cilindro(0, 0, 0, 88.0, 88.0, 1.5, 32)
+        glPushMatrix()
+        glScalef(self.scale[0], self.scale[1], self.scale[2])
+        # El modelo no está centrado en su origen ni apoyado en y = 0
+        glTranslatef(-0.355, -0.0095, -0.501)
+        self.model.render()
+        glPopMatrix()
 
-
-def cilindro(x, y, z, radio_abajo, radio_arriba, altura, lados=12):
-    """Cilindro vertical que empieza en (x, y, z) y sube 'altura'."""
-    glPushMatrix()
-    glTranslatef(x, y, z)
-    glRotatef(-90.0, 1.0, 0.0, 0.0)   # gluCylinder crece sobre Z; se gira para que crezca sobre Y
-    gluCylinder(quadric(), radio_abajo, radio_arriba, altura, lados, 1)
-    gluDisk(quadric(), 0.0, radio_abajo, lados, 1)
-    glTranslatef(0.0, 0.0, altura)
-    gluDisk(quadric(), 0.0, radio_arriba, lados, 1)
-    glPopMatrix()
-
-
-def esfera(x, y, z, radio, escala_y=1.0, lados=12):
-    """Esfera; escala_y < 1 la aplana (arbustos, copas de árbol)."""
-    glPushMatrix()
-    glTranslatef(x, y, z)
-    glScalef(1.0, escala_y, 1.0)
-    gluSphere(quadric(), radio, lados, max(6, lados // 2))
-    glPopMatrix()
+        # Agua semitransparente: discos horizontales y un chorro al centro
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glDepthMask(GL_FALSE)
+        glColor4f(0.35, 0.65, 0.95, 0.75)
+        for altura, radio in NIVELES_AGUA:
+            glPushMatrix()
+            glTranslatef(0.0, altura, 0.0)
+            glRotatef(-90.0, 1.0, 0.0, 0.0)
+            gluDisk(quadric(), 0.0, radio, 24, 1)
+            glPopMatrix()
+        # El chorro sube y baja un poco con el tiempo de la simulación
+        alto = 30.0 + 6.0 * abs((tiempo % 2.0) - 1.0)
+        glColor4f(0.70, 0.85, 1.0, 0.55)
+        cilindro(0, 98.0, 0, 4.0, 1.5, alto, 10)
+        glDepthMask(GL_TRUE)
+        glDisable(GL_BLEND)
+        glPopMatrix()
