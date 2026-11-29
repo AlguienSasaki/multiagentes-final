@@ -17,6 +17,17 @@ from Edificio import Edificio
 from Fuente import Fuente
 from Semaforo import Semaforo
 
+# Clases nuevas solo para la parte visual de la ciudad
+from EdificioVisual import EdificioVisual, DISTRIBUCION_A, DISTRIBUCION_B
+from Arbol import Arbol
+from Farola import Farola
+from Banca import Banca
+from Jardinera import Jardinera
+from Plaza import Plaza
+from Glorieta import Glorieta
+from Paisaje import Paisaje
+from FigurasDecoracion import cargar_textura_repetida
+
 # Import obj loader
 from objloader import *
 
@@ -59,6 +70,23 @@ fuente = []
 semaforos = []
 ncarros = 2
 modelo_edificio = None
+
+# Arrays para la decoracion (no participan en colisiones)
+edificios_visuales = []
+edificios_originales = []  # Edificio originales mezclados con los nuevos (solo visual)
+arboles = []
+farolas = []
+bancas = []
+jardineras = []
+plazas = []
+glorieta = None
+paisaje = None
+texturas = {}
+lista_decoracion = 0
+# Con la tecla V se pueden ver otra vez los modelos originales de edificio.obj
+mostrar_edificios_originales = False
+# Color de la neblina del horizonte (igual a la parte baja de cielo_panorama.png)
+COLOR_NEBLINA = (0.780, 0.859, 0.910, 1.0)
 
 # Variables para el control del observador
 theta = 0.0
@@ -157,6 +185,8 @@ def dibujar_cielo():
     glPushAttrib(GL_ENABLE_BIT | GL_DEPTH_BUFFER_BIT)
 
     glDisable(GL_LIGHTING)
+    # El cielo no lleva neblina (GL_ENABLE_BIT la vuelve a activar al salir)
+    glDisable(GL_FOG)
     glDepthMask(GL_FALSE)
     glEnable(GL_TEXTURE_2D)
     glBindTexture(GL_TEXTURE_2D, textura_cielo)
@@ -192,7 +222,8 @@ def Init():
     textura_piso, img_ancho, img_alto = cargar_textura("piso.png")
     
     # Carcar texturas del piso 
-    textura_cielo, _, _ = cargar_textura("cielo.png")
+    # Cielo panoramico: cielo.png en espejo (sin costura), montañas lejanas y neblina abajo
+    textura_cielo, _, _ = cargar_textura("texturas/cielo_panorama.png")
     quadric_cielo = gluNewQuadric()
     gluQuadricTexture(quadric_cielo, GL_TRUE)
     gluQuadricNormals(quadric_cielo, GLU_SMOOTH)
@@ -205,18 +236,30 @@ def Init():
     CENTER_Z = LARGO_Z / 2.0
 
     lookat()
-    glClearColor(0, 0, 0, 0)
+    # Fondo del color de la neblina para que nunca se vea negro
+    glClearColor(COLOR_NEBLINA[0], COLOR_NEBLINA[1], COLOR_NEBLINA[2], 1.0)
     glEnable(GL_DEPTH_TEST)
     glPolygonMode(GL_FRONT_AND_BACK, GL_FILL)
     glShadeModel(GL_SMOOTH)
 
-    glLightfv(GL_LIGHT0, GL_POSITION, (0, 200, 0, 0.0))
-    glLightfv(GL_LIGHT0, GL_AMBIENT, (0.5, 0.5, 0.5, 1.0))
-    glLightfv(GL_LIGHT0, GL_DIFFUSE, (0.5, 0.5, 0.5, 1.0))
+    # Luz direccional inclinada (como sol de media tarde) para que las caras de
+    # los edificios tengan distinto sombreado; el piso queda casi igual de iluminado
+    glLightfv(GL_LIGHT0, GL_POSITION, (0.45, 1.0, 0.30, 0.0))
+    glLightfv(GL_LIGHT0, GL_AMBIENT, (0.45, 0.45, 0.47, 1.0))
+    glLightfv(GL_LIGHT0, GL_DIFFUSE, (0.62, 0.60, 0.56, 1.0))
     glEnable(GL_LIGHTING)
     glEnable(GL_LIGHT0)
     glEnable(GL_COLOR_MATERIAL)
     glEnable(GL_NORMALIZE)
+
+    # Neblina lineal: solo afecta lo que esta lejos (el paisaje del fondo) y
+    # termina justo en ZFAR, asi el borde del terreno se funde con el cielo
+    glEnable(GL_FOG)
+    glFogi(GL_FOG_MODE, GL_LINEAR)
+    glFogfv(GL_FOG_COLOR, COLOR_NEBLINA)
+    glFogf(GL_FOG_START, 3200.0)
+    glFogf(GL_FOG_END, ZFAR)
+    glHint(GL_FOG_HINT, GL_NICEST)
 
     # 3. TERCERO cargar los modelos .obj (ya con contexto OpenGL y dimensiones listas)
     modelo_edificio = OBJ("models/edificio.obj", swapyz=False)
@@ -332,6 +375,156 @@ def Init():
         carros.append(nuevo_carro)
     # textura_piso = cargar_textura('piso.png')
 
+    # 4. CUARTO la decoracion de la ciudad (solo visual)
+    crear_decoracion()
+
+
+def crear_decoracion():
+    """Crea los objetos decorativos. Ninguno se agrega a las listas de colision
+    (edificios, fuente, semaforos), asi que el movimiento de los carros no cambia."""
+    global glorieta, paisaje, lista_decoracion
+
+    texturas["oficina"] = cargar_textura_repetida("texturas/fachada_oficina.png")
+    texturas["ladrillo"] = cargar_textura_repetida("texturas/fachada_ladrillo.png")
+    texturas["departamento"] = cargar_textura_repetida("texturas/fachada_departamento.png")
+    texturas["planta_baja"] = cargar_textura_repetida("texturas/planta_baja.png")
+    texturas["adoquin"] = cargar_textura_repetida("texturas/adoquin.png")
+    texturas["pasto"] = cargar_textura_repetida("texturas/pasto.png")
+
+    # --- Edificios: misma posicion y caja de colision que los Edificio originales ---
+    # (orden de edificios: arriba-izq, arriba-der, abajo-izq, abajo-der)
+    config_visual = [
+        (DISTRIBUCION_A, False, False),
+        (DISTRIBUCION_B, True, False),
+        (DISTRIBUCION_B, False, True),
+        (DISTRIBUCION_A, True, True),
+    ]
+    edificios_visuales.clear()
+    for i, (ed, (distribucion, espejo_x, espejo_z)) in enumerate(zip(edificios, config_visual)):
+        edificios_visuales.append(EdificioVisual(ed, distribucion, texturas, espejo_x, espejo_z, semilla=i))
+
+    # --- Edificios originales mezclados con los nuevos ---
+    # En algunos lotes se usa la clase Edificio original (edificio.obj con su
+    # textura y su matriz T * S) en lugar del edificio nuevo, para combinar ambos
+    # estilos (7 de 24 lotes, ~29 %). Ocupan el mismo lugar, no se enciman, y no se
+    # agregan a la lista 'edificios', asi que las colisiones no cambian.
+    lotes_originales = [[2, 4], [3], [2, 3], [1, 4]]   # indices del lote en cada distribucion
+    edificios_originales.clear()
+    for ev, indices in zip(edificios_visuales, lotes_originales):
+        for i in sorted(indices, reverse=True):
+            x0, z0, x1, z1 = ev.bloques.pop(i)[:4]
+            # El modelo mide 18 x 38 en su base; la altura usa la misma escala original (14)
+            escala = ((x1 - x0) / 18.0, 14.0, (z1 - z0) / 38.0)
+            edificios_originales.append(
+                Edificio((x0 + x1) / 2.0, -10.0, (z0 + z1) / 2.0, escala, modelo_edificio))
+
+    # --- Glorieta: base de piedra bajo la fuente y anillo de flores ---
+    glorieta = Glorieta(CENTER_X, CENTER_Z)
+
+    # --- Farolas sobre las banquetas: (x, z, rotacion para que el brazo quede sobre la calle) ---
+    farolas.clear()
+    acera_izq, acera_der = CENTER_X - 106.0, CENTER_X + 108.0     # banquetas de la avenida vertical
+    acera_arriba, acera_abajo = CENTER_Z - 106.0, CENTER_Z + 100.0  # banquetas de la avenida horizontal
+    for z in (330, 450, 560, 1240, 1360, 1480):
+        farolas.append(Farola(acera_izq, z, 0.0))
+        farolas.append(Farola(acera_der, z, 180.0))
+    for x in (420, 640, 860, 1080, 2120, 2340, 2560, 2780):
+        farolas.append(Farola(x, acera_arriba, 270.0))
+        farolas.append(Farola(x, acera_abajo, 90.0))
+    # Banquetas interiores del circuito exterior
+    for z in (380, 640, 1180, 1440):
+        farolas.append(Farola(210.0, z, 180.0))
+        farolas.append(Farola(ANCHO_X - 206.0, z, 0.0))
+    for x in (480, 860, 1240, 1960, 2340, 2720):
+        farolas.append(Farola(x, 195.0, 90.0))
+        farolas.append(Farola(x, LARGO_Z - 192.0, 270.0))
+    # Esquinas de la glorieta, con la lampara viendo hacia la fuente
+    for ang in (45, 135, 225, 315):
+        a = math.radians(ang)
+        farolas.append(Farola(CENTER_X + 263.0 * math.cos(a), CENTER_Z + 263.0 * math.sin(a), 180.0 - ang))
+
+    # --- Arboles de banqueta (entre farolas) ---
+    arboles.clear()
+    verdes = [(0.40, 0.66, 0.30), (0.46, 0.70, 0.32), (0.34, 0.60, 0.28), (0.52, 0.72, 0.30)]
+    k = 0
+    for x in (530, 750, 970, 2230, 2450, 2670):
+        for z in (acera_arriba, acera_abajo):
+            arboles.append(Arbol(x, -10.0, z, 0.85, "frondoso", verdes[k % 4], rot_y=k * 47))
+            k += 1
+    for z in (510, 1310):
+        arboles.append(Arbol(210.0, -10.0, z, 0.8, "frondoso", verdes[k % 4], rot_y=k * 47)); k += 1
+        arboles.append(Arbol(ANCHO_X - 206.0, -10.0, z, 0.8, "frondoso", verdes[k % 4], rot_y=k * 47)); k += 1
+    for x in (670, 1050, 2150, 2530):
+        arboles.append(Arbol(x, -10.0, 195.0, 0.8, "frondoso", verdes[k % 4], rot_y=k * 47)); k += 1
+        arboles.append(Arbol(x, -10.0, LARGO_Z - 192.0, 0.8, "frondoso", verdes[k % 4], rot_y=k * 47)); k += 1
+
+    # --- Parques junto a la avenida vertical (espacio libre entre edificios y banqueta) ---
+    plazas.clear()
+    bancas.clear()
+    jardineras.clear()
+    centros_parque = [(CENTER_X - 243.0, 420.0), (CENTER_X + 248.0, 420.0),
+                      (CENTER_X - 243.0, 1380.0), (CENTER_X + 248.0, 1380.0)]
+    for n, (px, pz) in enumerate(centros_parque):
+        plazas.append(Plaza(px - 70.0, pz - 110.0, px + 70.0, pz + 110.0, texturas["adoquin"]))
+        # Jardinera central con un arbol
+        jardineras.append(Jardinera(px, pz, radio=24.0, arbusto=False, semilla=n))
+        arboles.append(Arbol(px, -2.0, pz, 0.9, "frondoso", verdes[n % 4], rot_y=n * 90, sombra=False))
+        # Jardineras pequeñas en los extremos de la plaza
+        jardineras.append(Jardinera(px, pz - 88.0, radio=12.0, semilla=10 + n))
+        jardineras.append(Jardinera(px, pz + 88.0, radio=12.0, semilla=20 + n))
+        # Bancas viendo hacia la jardinera central
+        for dz in (-45.0, 45.0):
+            bancas.append(Banca(px - 48.0, pz + dz, 90.0))
+            bancas.append(Banca(px + 48.0, pz + dz, 270.0))
+        # Arboles en el pasto alrededor de la plaza
+        for i, (dx, dz) in enumerate([(-95, -150), (95, -150), (-95, 0), (95, 0), (-95, 150), (95, 150)]):
+            tipo = "pino" if (i + n) % 3 == 0 else "frondoso"
+            arboles.append(Arbol(px + dx, -10.0, pz + dz, 1.0 + 0.1 * (i % 3), tipo, verdes[(i + n) % 4], rot_y=i * 61))
+
+    # Jardines en las esquinas de la glorieta
+    for n, ang in enumerate((45, 135, 225, 315)):
+        a = math.radians(ang)
+        jx, jz = CENTER_X + 345.0 * math.cos(a), CENTER_Z + 345.0 * math.sin(a)
+        jardineras.append(Jardinera(jx, jz, radio=30.0, arbusto=False, semilla=30 + n))
+        arboles.append(Arbol(jx, -2.0, jz, 1.15, "frondoso", verdes[(n + 1) % 4], rot_y=n * 75, sombra=False))
+        for i in range(3):
+            b = a + math.radians(90 + 120 * i)
+            arboles.append(Arbol(jx + 48.0 * math.cos(b), -10.0, jz + 48.0 * math.sin(b), 0.9, "arbusto",
+                                 verdes[(n + i) % 4]))
+
+    # --- Paisaje de fondo: prado, lomas y bosques fuera del mapa ---
+    paisaje = Paisaje(ANCHO_X, LARGO_Z, texturas["pasto"])
+
+    # OpenGL no permite crear una display list dentro de otra, por eso cada
+    # clase compila primero la suya y despues se arma la lista general
+    for tipo in ("frondoso", "pino", "arbusto", "redondo"):
+        Arbol.compilar(tipo)
+    Farola.compilar()
+    Banca.compilar()
+    for j in jardineras:
+        j.compilar()
+    for ev in edificios_visuales:
+        ev.compilar()
+    paisaje.compilar()
+
+    # Todo lo anterior es estatico, asi que se guarda en una sola display list
+    lista_decoracion = glGenLists(1)
+    glNewList(lista_decoracion, GL_COMPILE)
+    paisaje.draw()
+    glorieta.draw()
+    for p in plazas:
+        p.draw()
+    for j in jardineras:
+        j.draw()
+    for b in bancas:
+        b.draw()
+    for f in farolas:
+        f.draw()
+    for a in arboles:
+        a.draw()
+    glColor3f(1.0, 1.0, 1.0)
+    glEndList()
+
 
 # Se mueve al observador circularmente al rededor del plano XZ a una altura fija (EYE_Y)
 
@@ -372,9 +565,20 @@ def display():
     Axis()
     dibujar_piso()
 
+    # Paisaje, glorieta, parques, farolas y arboles (display list estatica)
+    glCallList(lista_decoracion)
+
     glColor3f(1.0, 1.0, 1.0)
-    for ed in edificios:
-        ed.draw()
+    # Los Edificio originales siguen en la lista 'edificios' para las colisiones.
+    # Se dibuja su version nueva; con la tecla V se vuelve al modelo edificio.obj
+    if mostrar_edificios_originales:
+        for ed in edificios:
+            ed.draw()
+    else:
+        for ev in edificios_visuales:
+            ev.draw()
+        for ed in edificios_originales:
+            ed.draw()
 
     for f in fuente:
         f.draw()
@@ -424,6 +628,9 @@ while not done:
         if event.type == pygame.KEYDOWN:
             if event.key == pygame.K_ESCAPE:
                 done = True
+            # Alterna entre los edificios nuevos y el modelo original edificio.obj
+            if event.key == pygame.K_v:
+                mostrar_edificios_originales = not mostrar_edificios_originales
 
     update()
     display()
