@@ -73,6 +73,7 @@ modelo_edificio = None
 
 # Arrays para la decoracion (no participan en colisiones)
 edificios_visuales = []
+edificios_originales = []  # Edificio originales mezclados con los nuevos (solo visual)
 arboles = []
 farolas = []
 bancas = []
@@ -402,6 +403,21 @@ def crear_decoracion():
     for i, (ed, (distribucion, espejo_x, espejo_z)) in enumerate(zip(edificios, config_visual)):
         edificios_visuales.append(EdificioVisual(ed, distribucion, texturas, espejo_x, espejo_z, semilla=i))
 
+    # --- Edificios originales mezclados con los nuevos ---
+    # En algunos lotes se usa la clase Edificio original (edificio.obj con su
+    # textura y su matriz T * S) en lugar del edificio nuevo, para combinar ambos
+    # estilos (7 de 24 lotes, ~29 %). Ocupan el mismo lugar, no se enciman, y no se
+    # agregan a la lista 'edificios', asi que las colisiones no cambian.
+    lotes_originales = [[2, 4], [3], [2, 3], [1, 4]]   # indices del lote en cada distribucion
+    edificios_originales.clear()
+    for ev, indices in zip(edificios_visuales, lotes_originales):
+        for i in sorted(indices, reverse=True):
+            x0, z0, x1, z1 = ev.bloques.pop(i)[:4]
+            # El modelo mide 18 x 38 en su base; la altura usa la misma escala original (14)
+            escala = ((x1 - x0) / 18.0, 14.0, (z1 - z0) / 38.0)
+            edificios_originales.append(
+                Edificio((x0 + x1) / 2.0, -10.0, (z0 + z1) / 2.0, escala, modelo_edificio))
+
     # --- Glorieta: base de piedra bajo la fuente y anillo de flores ---
     glorieta = Glorieta(CENTER_X, CENTER_Z)
 
@@ -561,6 +577,8 @@ def display():
     else:
         for ev in edificios_visuales:
             ev.draw()
+        for ed in edificios_originales:
+            ed.draw()
 
     for f in fuente:
         f.draw()
