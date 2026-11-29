@@ -212,6 +212,11 @@ def Init():
         (ANCHO_X * 0.5, -10.0, LARGO_Z * 0.5 - 260.0, 0.0, "VERDE"),    # Acceso Norte
         (ANCHO_X * 0.5 + 260.0, -10.0, LARGO_Z * 0.5, 90.0, "ROJO"),    # Acceso Este
         (ANCHO_X * 0.5 - 260.0, -10.0, LARGO_Z * 0.5, 90.0, "ROJO"),    # Acceso Oeste
+        (ANCHO_X * 0.15 - 260.0, -10.0, LARGO_Z *0.5 , 90.0, "ROJO"),    
+        (ANCHO_X * 1.01 - 260.0, -10.0, LARGO_Z *0.5 , 90.0, "ROJO"),    
+        (ANCHO_X * 0.5, -10.0, LARGO_Z * 0.75 + 260.0, 0.0, "VERDE"),    # Acceso Sur
+        (ANCHO_X * 0.5, -10.0, LARGO_Z * -0.03 + 260.0, 0.0, "VERDE"),    # Acceso Sur
+        (ANCHO_X  - 130.0, -10.0, LARGO_Z *0.5 - 110, 00.0, "ROJO"),    
     ]
 
     semaforos.clear()
@@ -365,6 +370,6 @@ while not done:
     display()
 
     pygame.display.flip()
-    pygame.time.wait(5)
+    pygame.time.wait(2)
 
 pygame.quit()

@@ -137,92 +137,102 @@ class Carro:
                 self.LlantaT_angZ += math.degrees(self.LlantaT_angZ_delta)
 
             self.Avanza = False
+    def _actualizar_matriz_base(self):
+        """Estado raiz e0: Colapsa T(Position) * Ry(Body_Ry)."""
+        rad_b = math.radians(self.Body_Ry)
+        cb, sb = math.cos(rad_b), math.sin(rad_b)
+
+        M = self.M_Base
+        M[0, 0] = cb
+        M[0, 2] = sb
+        M[0, 3] = self.Position[0]
+        M[1, 3] = self.Position[1]
+        M[2, 0] = -sb
+        M[2, 2] = cb
+        M[2, 3] = self.Position[2]
+        return M
+
+    def _actualizar_matriz_carroceria(self):
+        """Rama 1 (Chasis): Matriz de escalado S(s, s, s) respecto a e0."""
+        s = self.Scale
+        M = self.M_Carroceria
+        M[0, 0] = s
+        M[1, 1] = s
+        M[2, 2] = s
+        return M
+
+    def _actualizar_matriz_llantas_traseras(self):
+        """Rama 2 (Eje trasero): Colapsa T(LlantaT_pos) * Rz(phi) * S(s, s, s)."""
+        phi = math.radians(self.LlantaT_angZ)
+        cp, sp = math.cos(phi), math.sin(phi)
+        s = self.Scale
+
+        M = self.M_Llantas_traseras
+        M[0, 0] = s * cp
+        M[0, 1] = -s * sp
+        M[0, 3] = self.LlantaT_pos[0]
+        M[1, 0] = s * sp
+        M[1, 1] = s * cp
+        M[1, 3] = self.LlantaT_pos[1]
+        M[2, 2] = s
+        M[2, 3] = self.LlantaT_pos[2]
+        return M
 
     def _actualizar_matriz_llanta_delantera(self, T_llanta):
-            """Colapsa T(tx, ty, tz) * Ry(theta) * Rz(phi) * S(s, s, s) en una sola matriz."""
-            theta = math.radians(self.Ll_F_Ry)
-            phi = math.radians(self.LlantaT_angZ)
-            s = self.Scale
-            tx, ty, tz = T_llanta[0], T_llanta[1], T_llanta[2]
-    
-            ct, st = math.cos(theta), math.sin(theta)
-            cp, sp = math.cos(phi), math.sin(phi)
-    
-            M = self.M_Llanta_F
-            M[0, 0] = s * ct * cp
-            M[0, 1] = -s * ct * sp
-            M[0, 2] = s * st
-            M[0, 3] = tx
-    
-            M[1, 0] = s * sp
-            M[1, 1] = s * cp
-            M[1, 2] = 0.0
-            M[1, 3] = ty
-    
-            M[2, 0] = -s * st * cp
-            M[2, 1] = s * st * sp
-            M[2, 2] = s * ct
-            M[2, 3] = tz
-    
-            M[3, 0] = 0.0
-            M[3, 1] = 0.0
-            M[3, 2] = 0.0
-            M[3, 3] = 1.0
-            return M
-    
+        """Ramas 3 y 4 (Llantas delanteras): Colapsa T(tx, ty, tz) * Ry(theta) * Rz(phi) * S(s, s, s)."""
+        theta = math.radians(self.Ll_F_Ry)
+        phi = math.radians(self.LlantaT_angZ)
+        s = self.Scale
+        tx, ty, tz = T_llanta[0], T_llanta[1], T_llanta[2]
+
+        ct, st = math.cos(theta), math.sin(theta)
+        cp, sp = math.cos(phi), math.sin(phi)
+
+        M = self.M_Llanta_F
+        M[0, 0] = s * ct * cp
+        M[0, 1] = -s * ct * sp
+        M[0, 2] = s * st
+        M[0, 3] = tx
+
+        M[1, 0] = s * sp
+        M[1, 1] = s * cp
+        M[1, 2] = 0.0
+        M[1, 3] = ty
+
+        M[2, 0] = -s * st * cp
+        M[2, 1] = s * st * sp
+        M[2, 2] = s * ct
+        M[2, 3] = tz
+        return M
+
     def llantaFrontal(self, T_llanta, id_llanta):
-            glPushMatrix()
-            M = self._actualizar_matriz_llanta_delantera(T_llanta)
-            glMultMatrixf(M.T)
-            self.component[id_llanta].render()
-            glPopMatrix()
-    
+        glPushMatrix()
+        glMultMatrixf(self._actualizar_matriz_llanta_delantera(T_llanta).T)
+        self.component[id_llanta].render()
+        glPopMatrix()
+
     def draw(self):
         if not self.component:
             return
-    
-        s = self.Scale
-        rad_b = math.radians(self.Body_Ry)
-        cb, sb = math.cos(rad_b), math.sin(rad_b)
-    
-        glPushMatrix()  # e0: Matriz base colapsada T(Position) * Ry(Body_Ry)
-        self.M_Base[0, 0] = cb
-        self.M_Base[0, 2] = sb
-        self.M_Base[0, 3] = self.Position[0]
-        self.M_Base[1, 3] = self.Position[1]
-        self.M_Base[2, 0] = -sb
-        self.M_Base[2, 2] = cb
-        self.M_Base[2, 3] = self.Position[2]
-        glMultMatrixf(self.M_Base.T)
-    
-        # --- RAMA 1: CARROCERIA (Matriz de escalado S(s, s, s)) ---
+
+        # e0: Transformacion global del vehiculo (posicion y orientacion)
         glPushMatrix()
-        self.M_Carroceria[0, 0] = s
-        self.M_Carroceria[1, 1] = s
-        self.M_Carroceria[2, 2] = s
-        glMultMatrixf(self.M_Carroceria.T)
+        glMultMatrixf(self._actualizar_matriz_base().T)
+
+        # Rama 1: Carroceria / chasis
+        glPushMatrix()
+        glMultMatrixf(self._actualizar_matriz_carroceria().T)
         self.component[0].render()
         glPopMatrix()
-    
-        # --- RAMA 2: LLANTAS TRASERAS (Matriz colapsada T * Rz(phi) * S) ---
-        phi = math.radians(self.LlantaT_angZ)
-        cp, sp = math.cos(phi), math.sin(phi)
-    
+
+        # Rama 2: Llantas traseras
         glPushMatrix()
-        self.M_Llantas_traseras[0, 0] = s * cp
-        self.M_Llantas_traseras[0, 1] = -s * sp
-        self.M_Llantas_traseras[0, 3] = self.LlantaT_pos[0]
-        self.M_Llantas_traseras[1, 0] = s * sp
-        self.M_Llantas_traseras[1, 1] = s * cp
-        self.M_Llantas_traseras[1, 3] = self.LlantaT_pos[1]
-        self.M_Llantas_traseras[2, 2] = s
-        self.M_Llantas_traseras[2, 3] = self.LlantaT_pos[2]
-        glMultMatrixf(self.M_Llantas_traseras.T)
+        glMultMatrixf(self._actualizar_matriz_llantas_traseras().T)
         self.component[3].render()
         glPopMatrix()
-    
-        # --- RAMAS 3 y 4: LLANTAS DELANTERAS (T * Ry(theta) * Rz(phi) * S) ---
+
+        # Ramas 3 y 4: Llantas delanteras (izquierda y derecha)
         self.llantaFrontal(self.LlantaFL_pos, 1)
         self.llantaFrontal(self.LlantaFR_pos, 2)
-    
-        glPopMatrix()  # Fin de e0
+
+        glPopMatrix()
